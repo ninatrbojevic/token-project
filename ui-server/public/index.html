@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="hr">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>SimpleToken UI</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial;
+            margin: 24px;
+            max-width: 900px;
+        }
+
+        .card {
+            border: 1px solid #ddd;
+            border-radius: 12px;
+            padding: 16px;
+            margin-bottom: 16px;
+        }
+
+        .row {
+            display: grid;
+            grid-template-columns: 100px 720px;
+            align-items: center;
+            margin: 10px 0;
+        }
+
+        input {
+            width: 100%;
+            padding: 10px;
+            border-radius: 10px;
+            border: 1px solid #ccc;
+        }
+
+        button {
+            padding: 10px 14px;
+            border: 0;
+            border-radius: 10px;
+            cursor: pointer;
+        }
+
+        .mono {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New";
+        }
+
+        .ok {
+            color: #0a7;
+        }
+
+        .err {
+            color: #c00;
+        }
+
+        small {
+            color: #555;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>SimpleToken UI</h1>
+    <p><small>Ovo sučelje šalje transakcije preko Node backenda koji potpisuje Ganache privatnim ključem (testno
+            okruženje).</small></p>
+
+    <div class="card">
+        <h3>Status & Meta</h3>
+        <p><small>Napomena: Početna količina tokena definirana pri implementaciji iznosila je 1,000,000 MTK i dodijeljena je vlasniku ugovora.</small></p>
+        <button id="btnRefresh">Refresh</button>
+        <p id="status"></p>
+        <div class="row">
+            <div>RPC</div>
+            <div class="mono" id="rpc"></div>
+        </div>
+        <div class="row">
+            <div>Token</div>
+            <div class="mono" id="token"></div>
+        </div>
+        <div class="row">
+            <div>Owner</div>
+            <div class="mono" id="owner"></div>
+        </div>
+        <div class="row">
+            <div>Name</div>
+            <div id="meta"></div>
+        </div>
+        <div class="row" style="display:none">
+            <div>Decimals</div>
+            <div id="decimals"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Balance</h3>
+        <div class="row">
+            <div>Adresa</div>
+            <input id="balAddr" class="mono" placeholder="0x..." />
+        </div>
+        <button id="btnBal">Check</button>
+        <p><b>Balance:</b> <span id="balOut"></span></p>
+    </div>
+
+    <div class="card">
+        <h3>Transfer (from owner)</h3>
+        <div class="row">
+            <div>To</div><input id="toAddr" class="mono" placeholder="0x..." />
+        </div>
+        <div class="row">
+            <div>Amount</div><input id="toAmt" placeholder="e.g. 1200" />
+        </div>
+        <button id="btnTransfer">Transfer</button>
+    </div>
+
+    <div class="card">
+        <h3>Mint (only owner)</h3>
+        <div class="row">
+            <div>Amount</div><input id="mintAmt" placeholder="e.g. 5000" />
+        </div>
+        <button id="btnMint">Mint</button>
+    </div>
+
+    <div class="card">
+        <h3>Burn (only owner)</h3>
+        <div class="row">
+            <div>Amount</div><input id="burnAmt" placeholder="e.g. 2000" />
+        </div>
+        <button id="btnBurn">Burn</button>
+    </div>
+
+    <script>
+        const $ = (id) => document.getElementById(id);
+        const setStatus = (msg, ok = true) => {
+            $("status").className = ok ? "ok" : "err";
+            $("status").textContent = msg;
+        };
+
+        let decimals = 18;
+
+        async function refresh() {
+            try {
+                const meta = await fetch("/api/meta").then(r => r.json());
+                if (meta.error) throw new Error(meta.error);
+
+                $("rpc").textContent = meta.rpcUrl;
+                $("token").textContent = meta.tokenAddress;
+                $("owner").textContent = meta.owner;
+                $("meta").textContent = `${meta.name} (${meta.symbol})`;
+                $("decimals").textContent = meta.decimals;
+                decimals = meta.decimals;
+
+                setStatus("Učitano");
+            } catch (e) {
+                setStatus(e.message, false);
+            }
+        }
+
+        async function balance() {
+            try {
+                const addr = $("balAddr").value.trim();
+                const r = await fetch(`/api/balance/${addr}`).then(r => r.json());
+                if (r.error) throw new Error(r.error);
+                const pretty = Number(r.balance) / (10 ** decimals);
+                $("balOut").textContent = pretty.toLocaleString("hr-HR", { maximumFractionDigits: 6 });
+                setStatus("OK");
+            } catch (e) {
+                setStatus(e.message, false);
+            }
+        }
+
+        async function post(path, body) {
+            const r = await fetch(path, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            }).then(r => r.json());
+            if (r.error) throw new Error(r.error);
+            return r;
+        }
+
+        async function doTransfer() {
+            try {
+                setStatus("Slanje transfer tx...");
+                const to = $("toAddr").value.trim();
+                const amount = $("toAmt").value.trim();
+                const r = await post("/api/transfer", { to, amount });
+                setStatus(`Transfer potvrđen Tx: ${r.txHash}`);
+                await refresh();
+            } catch (e) {
+                setStatus(e.message, false);
+            }
+        }
+
+        async function doMint() {
+            try {
+                setStatus("Slanje mint tx...");
+                const amount = $("mintAmt").value.trim();
+                const r = await post("/api/mint", { amount });
+                setStatus(`Mint potvrđen Tx: ${r.txHash}`);
+                await refresh();
+            } catch (e) {
+                setStatus(e.message, false);
+            }
+        }
+
+        async function doBurn() {
+            try {
+                setStatus("Slanje burn tx...");
+                const amount = $("burnAmt").value.trim();
+                const r = await post("/api/burn", { amount });
+                setStatus(`Burn potvrđen Tx: ${r.txHash}`);
+                await refresh();
+            } catch (e) {
+                setStatus(e.message, false);
+            }
+        }
+
+        $("btnRefresh").onclick = refresh;
+        $("btnBal").onclick = balance;
+        $("btnTransfer").onclick = doTransfer;
+        $("btnMint").onclick = doMint;
+        $("btnBurn").onclick = doBurn;
+
+        refresh();
+    </script>
+</body>
+
+</html>
